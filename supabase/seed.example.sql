@@ -13,8 +13,8 @@ from (values
   ('zach',    'VMFXX', 251.29),
   ('noah',    'VT',    0),
   ('noah',    'VMFXX', 0),
-  ('user',    'VT',    10),
-  ('user',    'VMFXX', 10)
+  ('lantyem2',    'VT',    10),
+  ('lantyem2',    'VMFXX', 10)
 ) as v(username, ticker, shares)
 join public.profiles p on p.username = v.username
 on conflict (user_id, ticker) do update set shares = excluded.shares;
