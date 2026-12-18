@@ -3,11 +3,13 @@ import { supabase } from "/assets/supabase.js";
 const state = {
   role: "user",
   usernameById: {},
+  profiles: [],
+  holdings: [],
+  prices: {},
+  lastUpdated: null,
 };
 
 const $ = (id) => document.getElementById(id);
-const priceCache = new Map();
-
 const EMAIL_DOMAIN = "tracker.local";
 
 function normalizeUsername(value) {
@@ -20,197 +22,352 @@ function emailFor(username) {
 
 function setStatus(message, isError = false) {
   const el = $("status");
-  el.textContent = message;
-  el.classList.toggle("error", isError);
+  if (el) {
+    el.textContent = message;
+    el.classList.toggle("error", isError);
+  }
 }
 
 function setDashboardStatus(message, isError = false) {
   const el = $("dashboard-status");
-  el.textContent = message;
-  el.classList.toggle("error", isError);
+  if (el) {
+    el.textContent = message;
+    el.classList.toggle("error", isError);
+  }
 }
 
 function formatMoney(value) {
-  return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+  return Number(value || 0).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+  });
 }
 
-async function getPrice(ticker) {
-  if (priceCache.has(ticker)) return priceCache.get(ticker);
+async function fetchPrices(tickers) {
+  const uniqueTickers = [...new Set(tickers.map((t) => t.toUpperCase()))];
+  if (uniqueTickers.length === 0) return;
 
   try {
     const { data, error } = await supabase.functions.invoke("stock-price", {
-      body: { ticker },
+      body: { tickers: uniqueTickers },
     });
-    const price =
-      !error && typeof data?.price === "number" ? data.price : null;
-    priceCache.set(ticker, price);
-    return price;
+
+    if (!error && data?.prices) {
+      for (const [ticker, price] of Object.entries(data.prices)) {
+        state.prices[ticker] = typeof price === "number" ? price : null;
+      }
+    }
   } catch {
-    priceCache.set(ticker, null);
-    return null;
+    // fallback or ignore network failure on prices
+  }
+
+  // Ensure any missing tickers default to null
+  for (const t of uniqueTickers) {
+    if (state.prices[t] === undefined) {
+      if (t === "VMFXX" || t === "CASH" || t === "SPAXX") {
+        state.prices[t] = 1.0;
+      } else {
+        state.prices[t] = null;
+      }
+    }
+  }
+
+  state.lastUpdated = new Date();
+  updateLastUpdatedLabel();
+}
+
+function updateLastUpdatedLabel() {
+  const el = $("last-updated");
+  if (el && state.lastUpdated) {
+    el.textContent = `Quotes updated: ${state.lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` ;
   }
 }
 
 async function enterApp(user) {
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role, username")
+    .select("role, username, id")
     .eq("id", user.id)
     .maybeSingle();
 
   state.role = profile?.role ?? "user";
   const fallbackUsername = user.email?.split("@")[0] ?? "user";
-  $("who").textContent = profile?.username || fallbackUsername;
+  const currentUsername = profile?.username || fallbackUsername;
+
+  $("who").textContent = currentUsername;
   $("dashboard-title").textContent =
-    state.role === "admin" ? "All Portfolios (admin)" : "Your Portfolio";
+    state.role === "admin" ? "All Portfolios (Admin)" : "Your Portfolio";
 
   $("login-section").hidden = true;
   $("dashboard").hidden = false;
+  $("admin-controls").hidden = state.role !== "admin";
   setStatus("");
-  await loadHoldings();
+
+  await loadData();
 }
 
 function showAuth() {
   $("dashboard").hidden = true;
   $("login-section").hidden = false;
-  $("portfolio-table").replaceChildren();
+  $("portfolio-container").replaceChildren();
 }
 
-async function loadHoldings() {
-  setDashboardStatus("Loading…");
+async function loadData() {
+  setDashboardStatus("Loading portfolios…");
 
-  const { data, error } = await supabase
-    .from("holdings")
-    .select("id, user_id, ticker, shares")
-    .order("ticker", { ascending: true });
+  const [holdingsRes, profilesRes] = await Promise.all([
+    supabase.from("holdings").select("id, user_id, ticker, shares").order("ticker", { ascending: true }),
+    supabase.from("profiles").select("id, username").order("username", { ascending: true }),
+  ]);
 
-  if (error) {
-    setDashboardStatus(error.message, true);
+  if (holdingsRes.error) {
+    setDashboardStatus(holdingsRes.error.message, true);
     return;
   }
 
-  if (state.role === "admin") {
-    const { data: profiles } = await supabase
-      .from("profiles")
-      .select("id, username");
-    state.usernameById = Object.fromEntries(
-      (profiles ?? []).map((p) => [p.id, p.username]),
-    );
+  state.holdings = holdingsRes.data ?? [];
+  state.profiles = profilesRes.data ?? [];
+  state.usernameById = Object.fromEntries(
+    state.profiles.map((p) => [p.id, p.username]),
+  );
+
+  // Populate admin user select dropdown
+  const userSelect = $("admin-user-select");
+  if (userSelect) {
+    userSelect.replaceChildren();
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = "Select user...";
+    userSelect.appendChild(defaultOpt);
+
+    state.profiles.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.username;
+      userSelect.appendChild(opt);
+    });
   }
 
-  await render(data ?? []);
+  const allTickers = state.holdings.map((h) => h.ticker);
+  await fetchPrices(allTickers);
+
+  render();
   setDashboardStatus("");
 }
 
-function makeCell(text) {
-  const td = document.createElement("td");
-  td.textContent = text;
-  return td;
-}
-
-async function render(rows) {
-  const container = $("portfolio-table");
+function render() {
+  const container = $("portfolio-container");
   container.replaceChildren();
 
-  if (rows.length === 0) {
-    container.textContent = "No holdings yet.";
-    return;
-  }
-
   const isAdmin = state.role === "admin";
-  const prices = await Promise.all(rows.map((row) => getPrice(row.ticker)));
 
-  const table = document.createElement("table");
-  const thead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  const headers = isAdmin
-    ? ["User", "Ticker", "Shares", "Current Price", "Value", ""]
-    : ["Ticker", "Shares", "Current Price", "Value"];
+  if (isAdmin) {
+    // Group holdings by user_id
+    const holdingsByUser = {};
+    state.profiles.forEach((p) => {
+      holdingsByUser[p.id] = [];
+    });
+    state.holdings.forEach((h) => {
+      if (!holdingsByUser[h.user_id]) {
+        holdingsByUser[h.user_id] = [];
+      }
+      holdingsByUser[h.user_id].push(h);
+    });
 
-  for (const text of headers) {
-    const th = document.createElement("th");
-    th.textContent = text;
-    headRow.appendChild(th);
+    let grandTotal = 0;
+    let anyPriced = false;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "admin-portfolios-grid";
+
+    Object.entries(holdingsByUser).forEach(([userId, userHoldings]) => {
+      const username = state.usernameById[userId] ?? userId.slice(0, 8);
+      
+      let userTotal = 0;
+      let userPriced = false;
+
+      const card = document.createElement("div");
+      card.className = "card portfolio-card";
+
+      const h2 = document.createElement("h2");
+      h2.textContent = username;
+      card.appendChild(h2);
+
+      if (userHoldings.length === 0) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "No holdings.";
+        card.appendChild(p);
+      } else {
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        thead.innerHTML = "<tr><th>Ticker</th><th>Shares</th><th>Price</th><th>Value</th><th>Actions</th></tr>";
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+
+        userHoldings.forEach((row) => {
+          const price = state.prices[row.ticker.toUpperCase()] ?? null;
+          const initialShares = Number(row.shares);
+          const value = price === null ? null : price * initialShares;
+
+          if (value !== null) {
+            userTotal += value;
+            anyPriced = true;
+            userPriced = true;
+          }
+
+          const tr = document.createElement("tr");
+
+          // Ticker cell
+          const tdTicker = document.createElement("td");
+          tdTicker.textContent = row.ticker.toUpperCase();
+          tr.appendChild(tdTicker);
+
+          // Shares input cell
+          const tdShares = document.createElement("td");
+          const input = document.createElement("input");
+          input.type = "number";
+          input.step = "any";
+          input.min = "0";
+          input.value = row.shares;
+          input.className = "shares-input";
+          tdShares.appendChild(input);
+          tr.appendChild(tdShares);
+
+          // Price cell
+          const tdPrice = document.createElement("td");
+          tdPrice.textContent = price === null ? "N/A" : formatMoney(price);
+          tr.appendChild(tdPrice);
+
+          // Value cell (live recalculating)
+          const tdValue = document.createElement("td");
+          tdValue.textContent = value === null ? "N/A" : formatMoney(value);
+          tr.appendChild(tdValue);
+
+          // Live recalculate on input change
+          input.addEventListener("input", () => {
+            const newShares = Number(input.value);
+            if (price !== null && Number.isFinite(newShares)) {
+              tdValue.textContent = formatMoney(price * newShares);
+            } else {
+              tdValue.textContent = "N/A";
+            }
+          });
+
+          // Actions cell
+          const tdActions = document.createElement("td");
+          tdActions.className = "action-buttons";
+
+          const saveBtn = document.createElement("button");
+          saveBtn.type = "button";
+          saveBtn.textContent = "Save";
+          saveBtn.className = "btn-sm";
+          saveBtn.addEventListener("click", () => saveShares(row.id, input.value));
+          tdActions.appendChild(saveBtn);
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.textContent = "Delete";
+          delBtn.className = "btn-sm btn-danger";
+          delBtn.addEventListener("click", () => deleteHolding(row.id));
+          tdActions.appendChild(delBtn);
+
+          tr.appendChild(tdActions);
+          tbody.appendChild(tr);
+        });
+
+        table.appendChild(tbody);
+        card.appendChild(table);
+
+        const tfoot = document.createElement("div");
+        tfoot.className = "user-card-total";
+        tfoot.innerHTML = `<strong>Account Value:</strong> ${userPriced ? formatMoney(userTotal) : "N/A"}`;
+        card.appendChild(tfoot);
+
+        grandTotal += userTotal;
+      }
+
+      wrapper.appendChild(card);
+    });
+
+    container.appendChild(wrapper);
+
+    // Grand total banner for admin
+    if (anyPriced) {
+      const banner = document.createElement("div");
+      banner.className = "card grand-total-card";
+      banner.innerHTML = `<h2>Total Assets Under Management: ${formatMoney(grandTotal)}</h2>`;
+      container.prepend(banner);
+    }
+
+  } else {
+    // Regular user view (shows only their holdings)
+    const currentUserHoldings = state.holdings.filter(
+      (h) => h.user_id === supabase.auth.getUser() // we can filter by user or match current user id
+    );
+    // Wait, let's get current session user id safely:
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (!user) return;
+      const myHoldings = state.holdings.filter((h) => h.user_id === user.id);
+
+      const card = document.createElement("div");
+      card.className = "card";
+
+      if (myHoldings.length === 0) {
+        card.innerHTML = "<p>No holdings found in your portfolio. Contact an admin to add positions.</p>";
+        container.appendChild(card);
+        return;
+      }
+
+      let total = 0;
+      let priced = false;
+
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      thead.innerHTML = "<tr><th>Ticker</th><th>Shares</th><th>Current Price</th><th>Value</th></tr>";
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+
+      myHoldings.forEach((row) => {
+        const price = state.prices[row.ticker.toUpperCase()] ?? null;
+        const value = price === null ? null : price * Number(row.shares);
+        if (value !== null) {
+          total += value;
+          priced = true;
+        }
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${row.ticker.toUpperCase()}</td>
+          <td>${row.shares}</td>
+          <td>${price === null ? "N/A" : formatMoney(price)}</td>
+          <td>${value === null ? "N/A" : formatMoney(value)}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(tbody);
+
+      const tfoot = document.createElement("tfoot");
+      tfoot.innerHTML = `<tr><td colspan="3"><strong>Total Account Value</strong></td><td><strong>${priced ? formatMoney(total) : "N/A"}</strong></td></tr>`;
+      table.appendChild(tfoot);
+
+      card.appendChild(table);
+      container.appendChild(card);
+    });
   }
-  thead.appendChild(headRow);
-  table.appendChild(thead);
-
-  const tbody = document.createElement("tbody");
-  let total = 0;
-  let priced = false;
-
-  rows.forEach((row, index) => {
-    const price = prices[index];
-    const value = price === null ? null : price * Number(row.shares);
-    if (value !== null) {
-      total += value;
-      priced = true;
-    }
-
-    const tr = document.createElement("tr");
-
-    if (isAdmin) {
-      tr.appendChild(
-        makeCell(state.usernameById[row.user_id] ?? row.user_id.slice(0, 8)),
-      );
-    }
-    tr.appendChild(makeCell(row.ticker));
-
-    if (isAdmin) {
-      const sharesCell = document.createElement("td");
-      const input = document.createElement("input");
-      input.type = "number";
-      input.step = "any";
-      input.value = row.shares;
-      input.className = "shares-input";
-      sharesCell.appendChild(input);
-      tr.appendChild(sharesCell);
-    } else {
-      tr.appendChild(makeCell(String(row.shares)));
-    }
-
-    tr.appendChild(makeCell(price === null ? "N/A" : formatMoney(price)));
-    tr.appendChild(makeCell(value === null ? "N/A" : formatMoney(value)));
-
-    if (isAdmin) {
-      const actionCell = document.createElement("td");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Save";
-      button.addEventListener("click", () =>
-        saveShares(row.id, input.value),
-      );
-      actionCell.appendChild(button);
-      tr.appendChild(actionCell);
-    }
-
-    tbody.appendChild(tr);
-  });
-
-  table.appendChild(tbody);
-
-  const tfoot = document.createElement("tfoot");
-  const totalRow = document.createElement("tr");
-  const label = document.createElement("td");
-  label.colSpan = isAdmin ? 4 : 3;
-  label.innerHTML = "<strong>Total</strong>";
-  totalRow.appendChild(label);
-  totalRow.appendChild(makeCell(priced ? formatMoney(total) : "N/A"));
-  if (isAdmin) totalRow.appendChild(document.createElement("td"));
-  tfoot.appendChild(totalRow);
-  table.appendChild(tfoot);
-
-  container.appendChild(table);
 }
 
 async function saveShares(id, value) {
   const shares = Number(value);
-  if (!Number.isFinite(shares)) {
-    setDashboardStatus("Shares must be a number.", true);
+  if (!Number.isFinite(shares) || shares < 0) {
+    setDashboardStatus("Shares must be a valid non-negative number.", true);
     return;
   }
 
-  setDashboardStatus("Saving…");
+  setDashboardStatus("Saving shares…");
   const { error } = await supabase
     .from("holdings")
     .update({ shares })
@@ -221,9 +378,53 @@ async function saveShares(id, value) {
     return;
   }
 
-  priceCache.clear();
-  await loadHoldings();
-  setDashboardStatus("Saved.");
+  await loadData();
+  setDashboardStatus("Saved successfully.");
+}
+
+async function deleteHolding(id) {
+  if (!confirm("Are you sure you want to delete this holding?")) return;
+
+  setDashboardStatus("Deleting holding…");
+  const { error } = await supabase.from("holdings").delete().eq("id", id);
+
+  if (error) {
+    setDashboardStatus(error.message, true);
+    return;
+  }
+
+  await loadData();
+  setDashboardStatus("Holding deleted.");
+}
+
+async function onAddHolding(event) {
+  event.preventDefault();
+  const userId = $("admin-user-select").value;
+  const ticker = $("admin-ticker-input").value.trim().toUpperCase();
+  const shares = Number($("admin-shares-input").value);
+
+  if (!userId || !ticker || !Number.isFinite(shares) || shares < 0) {
+    setDashboardStatus("Please provide a user, valid ticker, and non-negative shares.", true);
+    return;
+  }
+
+  setDashboardStatus("Adding/updating holding…");
+
+  // Upsert holding (user_id + ticker is unique)
+  const { error } = await supabase.from("holdings").upsert(
+    { user_id: userId, ticker, shares },
+    { onConflict: "user_id,ticker" }
+  );
+
+  if (error) {
+    setDashboardStatus(error.message, true);
+    return;
+  }
+
+  $("admin-ticker-input").value = "";
+  $("admin-shares-input").value = "";
+  await loadData();
+  setDashboardStatus("Holding saved successfully.");
 }
 
 async function onLogin(event) {
@@ -237,7 +438,7 @@ async function onLogin(event) {
     });
 
     if (error) {
-      setStatus("Invalid username or password.", true);
+      setStatus("Invalid username or password/PIN.", true);
       return;
     }
 
@@ -292,9 +493,23 @@ async function onSignup(event) {
 }
 
 async function init() {
-  $("login-form").addEventListener("submit", onLogin);
-  $("signup-form").addEventListener("submit", onSignup);
-  $("logout").addEventListener("click", () => supabase.auth.signOut());
+  const loginForm = $("login-form");
+  const signupForm = $("signup-form");
+  const logoutBtn = $("logout");
+  const refreshBtn = $("refresh-prices");
+  const addHoldingForm = $("add-holding-form");
+
+  if (loginForm) loginForm.addEventListener("submit", onLogin);
+  if (signupForm) signupForm.addEventListener("submit", onSignup);
+  if (logoutBtn) logoutBtn.addEventListener("click", () => supabase.auth.signOut());
+  if (refreshBtn) refreshBtn.addEventListener("click", async () => {
+    setDashboardStatus("Refreshing quotes…");
+    const tickers = state.holdings.map((h) => h.ticker);
+    await fetchPrices(tickers);
+    render();
+    setDashboardStatus("Quotes refreshed.");
+  });
+  if (addHoldingForm) addHoldingForm.addEventListener("submit", onAddHolding);
 
   const {
     data: { session },

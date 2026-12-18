@@ -12,38 +12,18 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-async function readTicker(req: Request): Promise<string | null> {
-  const fromQuery = new URL(req.url).searchParams.get("ticker");
-  if (fromQuery) return fromQuery;
+async function fetchTickerPrice(rawTicker: string): Promise<number | null> {
+  const ticker = rawTicker.trim().toUpperCase();
+  if (!ticker) return null;
 
-  if (req.method === "POST") {
-    try {
-      const body = await req.json();
-      if (typeof body?.ticker === "string") return body.ticker;
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
-}
-
-Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  const ticker = await readTicker(req);
-
-  if (!ticker) {
-    return json({ error: "ticker parameter required" }, 400);
+  // Money market funds / cash equivalents default to $1.00
+  if (ticker === "VMFXX" || ticker === "CASH" || ticker === "SPAXX") {
+    return 1.0;
   }
 
   try {
     const yahoo = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${
-        encodeURIComponent(ticker.toUpperCase())
-      }?interval=1d&range=1d`,
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1d`,
       {
         headers: {
           "User-Agent":
@@ -52,15 +32,65 @@ Deno.serve(async (req: Request) => {
       },
     );
 
-    if (!yahoo.ok) {
-      return json({ error: "Ticker not found", status: yahoo.status }, 404);
-    }
+    if (!yahoo.ok) return null;
 
     const data = await yahoo.json();
-    const price = data?.chart?.result?.[0]?.meta?.regularMarketPrice;
+    const meta = data?.chart?.result?.[0]?.meta;
+    const price =
+      meta?.regularMarketPrice ??
+      meta?.chartPreviousClose ??
+      meta?.previousClose ??
+      null;
 
-    if (price === undefined || price === null) {
-      return json({ error: "Price not available" }, 404);
+    return typeof price === "number" ? price : null;
+  } catch {
+    return null;
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    let body: any = {};
+    const url = new URL(req.url);
+    const queryTicker = url.searchParams.get("ticker");
+
+    if (queryTicker) {
+      body = { ticker: queryTicker };
+    } else if (req.method === "POST") {
+      try {
+        body = await req.json();
+      } catch {
+        body = {};
+      }
+    }
+
+    // Support batch tickers: { tickers: ["VT", "VMFXX"] }
+    if (Array.isArray(body?.tickers)) {
+      const tickers: string[] = body.tickers;
+      const prices: Record<string, number | null> = {};
+      
+      await Promise.all(
+        tickers.map(async (t) => {
+          prices[t.toUpperCase()] = await fetchTickerPrice(t);
+        })
+      );
+
+      return json({ prices }, 200);
+    }
+
+    // Single ticker support: { ticker: "VT" } or ?ticker=VT
+    const ticker = typeof body?.ticker === "string" ? body.ticker : null;
+    if (!ticker) {
+      return json({ error: "ticker or tickers parameter required" }, 400);
+    }
+
+    const price = await fetchTickerPrice(ticker);
+    if (price === null) {
+      return json({ error: "Price not available or Ticker not found" }, 404);
     }
 
     return json({ ticker: ticker.toUpperCase(), price }, 200);

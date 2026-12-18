@@ -1,95 +1,51 @@
 # personal-website
 
-Static personal site (papers, presentations, apps) plus a login-gated
-portfolio tracker.
+Static personal site (papers, presentations, apps, CV) plus an authenticated portfolio tracker with live Yahoo Finance integration.
 
 ## Stack
 
-- Static HTML/CSS on **Cloudflare Pages** (free).
-- **Supabase** for auth + Postgres (free tier: 50k MAU, 500 MB DB, unlimited API requests).
-- Portfolio rows are protected by Postgres **Row Level Security**: users see
-  only their own holdings, admins see and edit everyone's.
-- Stock quotes come from a Supabase Edge Function (proxy for Yahoo Finance,
-  avoids browser CORS).
+- Static HTML/CSS hosted on **Cloudflare Pages**.
+- **Supabase** for Auth + PostgreSQL database (free tier).
+- Row Level Security (RLS): users see only their own portfolio holdings; admins can manage profiles and holdings.
+- Stock quotes pulled via a Supabase Edge Function proxy for Yahoo Finance (handling CORS and batch lookups).
 
-```
-Browser (Cloudflare Pages)
-  └─ supabase-js ──▶ Supabase Auth
-                 └─ Postgres + RLS (profiles, holdings)
-                 └─ Edge Function: stock-price
-```
+---
 
-## Setup
+## Setup Instructions for Supabase
 
-### 1. Create the Supabase project
+If your Supabase project was paused or needs to be reconfigured, follow these steps:
 
-1. Create a project at https://supabase.com.
-2. In **SQL Editor**, run [`supabase/schema.sql`](supabase/schema.sql).
-3. In **Settings → API**, copy the Project URL and the `anon` public key.
+### 1. Create or Restore Your Supabase Project
+1. Go to [https://supabase.com](https://supabase.com) and sign in or create a new project.
+2. In **Settings → API**, copy your **Project URL** and the public `anon` / `publishable` key.
 
-### 2. Point the site at it
-
-Edit [`assets/config.js`](assets/config.js):
-
+### 2. Configure the Site
+Edit [`assets/config.js`](assets/config.js) with your new credentials:
 ```js
 window.SUPABASE_URL = "https://YOUR-PROJECT-REF.supabase.co";
-window.SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";
+window.SUPABASE_ANON_KEY = "YOUR-SUPABASE-ANON-KEY";
 ```
 
-The `anon` key is safe to commit — RLS enforces access. Never put the
-`service_role` key in client code.
+### 3. Run the Database Schema
+1. In the Supabase Dashboard, go to **SQL Editor** → **New Query**.
+2. Paste the contents of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. This sets up `profiles`, `holdings`, automatic user profile triggers, and strict RLS security policies.
 
-### 3. Create your account and make it admin
+### 4. Configure Authentication Settings
+1. In Supabase Dashboard, go to **Authentication** → **Providers** → **Email**.
+2. **Disable "Confirm email"** (since usernames map to synthetic `@tracker.local` emails, users need to sign in immediately without clicking an email confirmation link).
+3. (Optional) Set minimum password length (e.g., `4` if you want short PINs).
 
-1. Visit `/tracker/`, use **Create an account** to sign up (email + password).
-2. In Supabase **SQL Editor**, promote yourself:
+### 5. Deploy the Stock Price Edge Function
+Install the Supabase CLI if not already installed, then deploy the function:
+```sh
+npx supabase link --project-ref YOUR-PROJECT-REF
+npx supabase functions deploy stock-price --no-verify-jwt
+```
 
+### 6. Create Your Admin Account
+1. Visit your site's `/tracker/` page and use **Create an account** to sign up with your username and password/PIN.
+2. In Supabase **SQL Editor**, promote your account to admin:
    ```sql
    update public.profiles set role = 'admin' where username = 'YOUR_USERNAME';
    ```
-
-3. Sign out and back in. The tracker now shows every user's holdings with
-   editable share counts.
-
-Public signups are open by default. To make it invite-only, turn off
-**Authentication → Providers → Email → Enable signups** in Supabase.
-
-### 4. Deploy the stock-price function
-
-Install the Supabase CLI, then:
-
-```sh
-supabase functions deploy stock-price
-```
-
-### 5. (Optional) Load existing holdings
-
-After the users have signed up, run
-[`supabase/seed.example.sql`](supabase/seed.example.sql) in the SQL Editor.
-
-### 6. Keep the free project awake
-
-Supabase pauses free projects after ~1 week of inactivity. The
-[keep-alive workflow](.github/workflows/keepalive.yml) pings the REST API
-daily. Add repository secrets:
-
-- `SUPABASE_URL` — same project URL
-- `SUPABASE_ANON_KEY` — same anon key
-
-Note: GitHub pauses scheduled workflows after 60 days without repo activity;
-push or run the workflow manually to re-enable it.
-
-### 7. Deploy
-
-Static hosting only — point Cloudflare Pages at this repo. No Workers or D1
-needed.
-
-## Security notes
-
-- `archive/users.csv` and `archive/portfolios.csv` hold the old data with
-  **plaintext passwords**. Treat those passwords as compromised and change
-  them. If the Pages publish directory is the repo root, files under
-  `archive/` are still reachable at `/archive/...`; configure a publish
-  directory (or delete the files) to be safe.
-- Remove these files from git history if the repo has ever been public.
-- Admin access is enforced in the database via RLS, not just in the UI.
+3. Sign out and sign back in. You will now have full admin control to add, update, or delete holdings across all portfolios.

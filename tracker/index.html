@@ -15,7 +15,7 @@
         <a href="/papers.html">Papers</a>
         <a href="/presentations.html">Presentations</a>
         <a href="/apps/">Apps</a>
-        <a href="/tracker/index.html">Portfolio Tracker</a>
+        <a href="/tracker/index.html" class="active">Portfolio Tracker</a>
         <a href="/assets/CV.pdf" target="_blank">CV</a>
     </nav>
 </header>
@@ -25,14 +25,14 @@
     <section id="login-section">
         <div class="intro">
             <h1>Portfolio Tracker</h1>
-            <p>Sign in to view your holdings.</p>
+            <p>Sign in with your username and password/PIN.</p>
         </div>
 
         <form id="login-form" class="auth-form">
             <label for="login-username">Username</label>
-            <input id="login-username" type="text" autocomplete="username" required>
+            <input id="login-username" type="text" autocomplete="username" placeholder="e.g. mattheo" required>
 
-            <label for="login-password">Password</label>
+            <label for="login-password">Password / PIN</label>
             <input id="login-password" type="password" autocomplete="current-password" required>
 
             <button type="submit">Sign in</button>
@@ -42,9 +42,9 @@
             <summary>Create an account</summary>
             <form id="signup-form">
                 <label for="signup-username">Username</label>
-                <input id="signup-username" type="text" autocomplete="username" required>
+                <input id="signup-username" type="text" autocomplete="username" placeholder="letters, numbers, dot, dash" required>
 
-                <label for="signup-password">Password</label>
+                <label for="signup-password">Password / PIN</label>
                 <input id="signup-password" type="password" autocomplete="new-password" required>
 
                 <button type="submit">Sign up</button>
@@ -55,11 +55,30 @@
     </section>
 
     <section id="dashboard" hidden>
-        <div class="intro">
-            <h1 id="dashboard-title">Portfolio</h1>
-            <p>Signed in as <span id="who"></span>. <button id="logout" type="button">Sign out</button></p>
+        <div class="dashboard-header">
+            <div>
+                <h1 id="dashboard-title">Portfolio</h1>
+                <p>Signed in as <span id="who"></span>. <button id="logout" type="button" class="secondary-btn">Sign out</button></p>
+            </div>
+            <div class="dashboard-actions">
+                <span id="last-updated" class="last-updated"></span>
+                <button id="refresh-prices" type="button">Refresh Quotes</button>
+            </div>
         </div>
-        <div id="portfolio-table"></div>
+
+        <div id="admin-controls" class="card admin-panel" hidden>
+            <h3>Admin Management</h3>
+            <form id="add-holding-form" class="inline-form">
+                <select id="admin-user-select" required>
+                    <option value="">Select user...</option>
+                </select>
+                <input id="admin-ticker-input" type="text" placeholder="Ticker (e.g. VT, VMFXX)" required style="text-transform: uppercase;">
+                <input id="admin-shares-input" type="number" step="any" placeholder="Shares" required>
+                <button type="submit">Add / Update Holding</button>
+            </form>
+        </div>
+
+        <div id="portfolio-container"></div>
         <p id="dashboard-status" class="status" role="status"></p>
     </section>
 
