@@ -49,3 +49,9 @@ npx supabase functions deploy stock-price --no-verify-jwt
    update public.profiles set role = 'admin' where username = 'YOUR_USERNAME';
    ```
 3. Sign out and sign back in. You will now have full admin control to add, update, or delete holdings across all portfolios.
+
+### How to prevent it from ever pausing automatically (if you don't want to visit it weekly):
+If you want a truly set-and-forget solution without needing to visit the site or use GitHub actions, you can use a free external cron service like cron-job.org:
+1. Create a free account at cron-job.org.
+2. Set up a cron job to make a simple HTTP GET request to your Supabase project URL (e.g. https://YOUR-PROJECT-REF.supabase.co/rest/v1/) once every 3 to 5 days, passing your public apikey header or running a lightweight request.
+3. That external ping counts as database/API activity and keeps the project permanently unpaused!

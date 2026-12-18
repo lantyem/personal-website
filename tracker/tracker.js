@@ -298,7 +298,7 @@ function render() {
       const banner = document.createElement("div");
       banner.className = "card grand-total-card";
       banner.innerHTML = `<h2>Total Assets Under Management: ${formatMoney(grandTotal)}</h2>`;
-      container.prepend(banner);
+      container.appendChild(banner);
     }
 
   } else {
