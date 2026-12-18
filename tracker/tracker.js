@@ -303,60 +303,55 @@ function render() {
 
   } else {
     // Regular user view (shows only their holdings)
-    const currentUserHoldings = state.holdings.filter(
-      (h) => h.user_id === supabase.auth.getUser() // we can filter by user or match current user id
-    );
-    // Wait, let's get current session user id safely:
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) return;
-      const myHoldings = state.holdings.filter((h) => h.user_id === user.id);
+    const user = (await supabase.auth.getUser()).data.user;
+    if (!user) return;
+    const myHoldings = state.holdings.filter((h) => h.user_id === user.id);
 
-      const card = document.createElement("div");
-      card.className = "card";
+    const card = document.createElement("div");
+    card.className = "card";
 
-      if (myHoldings.length === 0) {
-        card.innerHTML = "<p>No holdings found in your portfolio. Contact an admin to add positions.</p>";
-        container.appendChild(card);
-        return;
+    if (myHoldings.length === 0) {
+      card.innerHTML = "<p>No holdings found in your portfolio. Contact an admin to add positions.</p>";
+      container.appendChild(card);
+      return;
+    }
+
+    let total = 0;
+    let priced = false;
+
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    thead.innerHTML = "<tr><th>Ticker</th><th>Shares</th><th>Current Price</th><th>Value</th></tr>";
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+
+    myHoldings.forEach((row) => {
+      const price = state.prices[row.ticker.toUpperCase()] ?? null;
+      const value = price === null ? null : price * Number(row.shares);
+      if (value !== null) {
+        total += value;
+        priced = true;
       }
 
-      let total = 0;
-      let priced = false;
-
-      const table = document.createElement("table");
-      const thead = document.createElement("thead");
-      thead.innerHTML = "<tr><th>Ticker</th><th>Shares</th><th>Current Price</th><th>Value</th></tr>";
-      table.appendChild(thead);
-
-      const tbody = document.createElement("tbody");
-
-      myHoldings.forEach((row) => {
-        const price = state.prices[row.ticker.toUpperCase()] ?? null;
-        const value = price === null ? null : price * Number(row.shares);
-        if (value !== null) {
-          total += value;
-          priced = true;
-        }
-
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${row.ticker.toUpperCase()}</td>
-          <td>${row.shares}</td>
-          <td>${price === null ? "N/A" : formatMoney(price)}</td>
-          <td>${value === null ? "N/A" : formatMoney(value)}</td>
-        `;
-        tbody.appendChild(tr);
-      });
-
-      table.appendChild(tbody);
-
-      const tfoot = document.createElement("tfoot");
-      tfoot.innerHTML = `<tr><td colspan="3"><strong>Total Account Value</strong></td><td><strong>${priced ? formatMoney(total) : "N/A"}</strong></td></tr>`;
-      table.appendChild(tfoot);
-
-      card.appendChild(table);
-      container.appendChild(card);
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${row.ticker.toUpperCase()}</td>
+        <td>${row.shares}</td>
+        <td>${price === null ? "N/A" : formatMoney(price)}</td>
+        <td>${value === null ? "N/A" : formatMoney(value)}</td>
+      `;
+      tbody.appendChild(tr);
     });
+
+    table.appendChild(tbody);
+
+    const tfoot = document.createElement("tfoot");
+    tfoot.innerHTML = `<tr><td colspan="3"><strong>Total Account Value</strong></td><td><strong>${priced ? formatMoney(total) : "N/A"}</strong></td></tr>`;
+    table.appendChild(tfoot);
+
+    card.appendChild(table);
+    container.appendChild(card);
   }
 }
 
