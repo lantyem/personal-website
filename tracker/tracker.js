@@ -522,9 +522,12 @@ async function init() {
   if (session) await enterApp(session.user);
   else showAuth();
 
-  supabase.auth.onAuthStateChange((_event, session) => {
-    if (session) enterApp(session.user);
-    else showAuth();
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_IN" && session) {
+      enterApp(session.user);
+    } else if (event === "SIGNED_OUT") {
+      showAuth();
+    }
   });
 }
 
