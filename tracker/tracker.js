@@ -515,17 +515,28 @@ async function init() {
   });
   if (addHoldingForm) addHoldingForm.addEventListener("submit", onAddHolding);
 
+  let initialSessionHandled = false;
+
   const {
     data: { session },
   } = await supabase.auth.getSession();
 
-  if (session) await enterApp(session.user);
-  else showAuth();
+  if (session) {
+    initialSessionHandled = true;
+    await enterApp(session.user);
+  } else {
+    showAuth();
+  }
 
-  supabase.auth.onAuthStateChange((event, session) => {
+  supabase.auth.onAuthStateChange(async (event, session) => {
     if (event === "SIGNED_IN" && session) {
-      enterApp(session.user);
+      if (initialSessionHandled) {
+        initialSessionHandled = false;
+        return;
+      }
+      await enterApp(session.user);
     } else if (event === "SIGNED_OUT") {
+      initialSessionHandled = false;
       showAuth();
     }
   });
