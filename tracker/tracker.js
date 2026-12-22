@@ -303,7 +303,8 @@ function render() {
 
   } else {
     // Regular user view (shows only their holdings)
-    const user = (await supabase.auth.getUser()).data.user;
+    const authRes = await supabase.auth.getUser();
+    const user = authRes?.data?.user;
     if (!user) return;
     const myHoldings = state.holdings.filter((h) => h.user_id === user.id);
 
