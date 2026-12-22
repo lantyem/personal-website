@@ -424,13 +424,20 @@ async function onAddHolding(event) {
 
 async function onLogin(event) {
   event.preventDefault();
+  console.log("onLogin triggered for username:", $("login-username").value);
   setStatus("Signing in…");
 
   try {
+    const email = emailFor($("login-username").value);
+    const password = $("login-password").value;
+    console.log("Attempting sign in with email:", email);
+
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: emailFor($("login-username").value),
-      password: $("login-password").value,
+      email,
+      password,
     });
+
+    console.log("signInWithPassword result:", { data, error });
 
     if (error) {
       setStatus(`Sign in failed: ${error.message}`, true);
@@ -439,6 +446,7 @@ async function onLogin(event) {
 
     if (data.session) await enterApp(data.session.user);
   } catch (err) {
+    console.error("Sign in exception:", err);
     setStatus(`Sign in failed: ${err.message ?? err}`, true);
   }
 }
