@@ -155,7 +155,7 @@ async function loadData() {
   setDashboardStatus("");
 }
 
-function render() {
+async function render() {
   const container = $("portfolio-container");
   container.replaceChildren();
 
