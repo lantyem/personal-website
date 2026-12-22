@@ -151,7 +151,7 @@ async function loadData() {
   const allTickers = state.holdings.map((h) => h.ticker);
   await fetchPrices(allTickers);
 
-  render();
+  await render();
   setDashboardStatus("");
 }
 
@@ -510,7 +510,7 @@ async function init() {
     setDashboardStatus("Refreshing quotes…");
     const tickers = state.holdings.map((h) => h.ticker);
     await fetchPrices(tickers);
-    render();
+    await render();
     setDashboardStatus("Quotes refreshed.");
   });
   if (addHoldingForm) addHoldingForm.addEventListener("submit", onAddHolding);
