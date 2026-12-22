@@ -433,7 +433,7 @@ async function onLogin(event) {
     });
 
     if (error) {
-      setStatus("Invalid username or password/PIN.", true);
+      setStatus(`Sign in failed: ${error.message}`, true);
       return;
     }
 
