@@ -180,6 +180,14 @@ async function render() {
     const wrapper = document.createElement("div");
     wrapper.className = "admin-portfolios-grid";
 
+    // Grand total banner for admin (placed at top)
+    if (anyPriced) {
+      const banner = document.createElement("div");
+      banner.className = "card grand-total-card";
+      banner.innerHTML = `<h2>Total Assets Under Management: ${formatMoney(grandTotal)}</h2>`;
+      container.appendChild(banner);
+    }
+
     Object.entries(holdingsByUser).forEach(([userId, userHoldings]) => {
       const username = state.usernameById[userId] ?? userId.slice(0, 8);
       
@@ -292,14 +300,6 @@ async function render() {
     });
 
     container.appendChild(wrapper);
-
-    // Grand total banner for admin
-    if (anyPriced) {
-      const banner = document.createElement("div");
-      banner.className = "card grand-total-card";
-      banner.innerHTML = `<h2>Total Assets Under Management: ${formatMoney(grandTotal)}</h2>`;
-      container.appendChild(banner);
-    }
 
   } else {
     // Regular user view (shows only their holdings)
